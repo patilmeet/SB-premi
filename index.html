@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Floppy SB Patil Game</title>
+    <!-- Load Tailwind CSS for utility classes -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom CSS for the Game Area */
+        @import url('https://fonts.googleapis.com/css2?family=Luckiest+Guy&display=swap');
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f0f0f0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 1rem;
+        }
+
+        .game-container {
+            width: 100%;
+            max-width: 420px; /* Mobile first, capped at typical phone width */
+            border: 8px solid #333;
+            border-radius: 16px;
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.2), inset 0 0 10px rgba(255, 255, 255, 0.5);
+            background-color: #fff;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        #gameCanvas {
+            display: block;
+            background: linear-gradient(to bottom, #7fc9f9, #a8d5f9); /* Sky blue background */
+            cursor: pointer;
+        }
+
+        .ui-panel {
+            padding: 1rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background-color: #4CAF50; /* Green bar */
+            color: white;
+            border-top: 4px solid #333;
+        }
+
+        .score-display {
+            font-family: 'Luckiest Guy', cursive;
+            font-size: 2rem;
+            line-height: 1;
+            text-shadow: 2px 2px 0 #333;
+        }
+
+        .game-title {
+            font-family: 'Luckiest Guy', cursive;
+            font-size: 2.5rem;
+            color: #FF9800; /* Saffron/Orange */
+            text-shadow: 3px 3px 0 #333;
+            text-align: center;
+            padding: 1rem 0;
+            background-color: #f7f7f7;
+            border-bottom: 4px solid #333;
+        }
+
+        .btn:active {
+            box-shadow: 0 0 0 #333;
+            transform: translate(4px, 4px);
+        }
+        
+        .btn {
+            background-color: #FFEB3B; /* Yellow button */
+            color: #333;
+            font-family: 'Luckiest Guy', cursive;
+            padding: 0.5rem 1.5rem;
+            border: 4px solid #333;
+            border-radius: 8px;
+            box-shadow: 4px 4px 0 #333;
+            transition: all 0.1s ease-in-out;
+            text-transform: uppercase;
+            cursor: pointer;
+        }
+
+        /* Modal styling for game over/start */
+        .modal {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.7);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+        }
+
+        .modal-content {
+            background-color: #fdfdfd;
+            padding: 2rem;
+            border-radius: 12px;
+            text-align: center;
+            max-width: 90%;
+            border: 6px solid #333;
+            box-shadow: 0 8px 16px rgba(0, 0, 0, 0.5);
+        }
+    </style>
+</head>
+<body>
+
+    <div class="game-container">
+        <h1 class="game-title">Floppy SB Patil</h1>
+
+        <div id="modalOverlay" class="modal">
+            <div class="modal-content">
+                <h2 id="modalTitle" class="text-4xl font-bold mb-4 text-orange-600">Get Ready!</h2>
+                <p id="modalMessage" class="text-lg mb-6">Click or tap to make the Leader fly up and avoid the policy pillars!</p>
+                <button id="startButton" class="btn">Start Game</button>
+            </div>
+        </div>
+
+        <canvas id="gameCanvas"></canvas>
+
+        <div class="ui-panel">
+            <span class="text-lg font-bold">Score:</span>
+            <span id="scoreDisplay" class="score-display">0</span>
+        </div>
+    </div>
+
+    <script>
+        // --- Global Firebase Variables (Mandatory for LMs) ---
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+        
+        // Use a flag to avoid excessive errors if Firebase is unavailable/not needed for this simple game
+        const isFirebaseAvailable = firebaseConfig !== null;
+        
+        if (isFirebaseAvailable) {
+            console.warn("Firebase config detected, but this game does not require persistent storage. Using local game state only.");
+        }
+        // --------------------------------------------------------
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+        const startButton = document.getElementById('startButton');
+        const modalOverlay = document.getElementById('modalOverlay');
+        const modalTitle = document.getElementById('modalTitle');
+        const modalMessage = document.getElementById('modalMessage');
+
+        let gameLoopId;
+        let isGameOver = false;
+        let isGameRunning = false;
+        let score = 0;
+
+        // Game Constants (Adjust for difficulty)
+        const CANVAS_WIDTH = 400;
+        const CANVAS_HEIGHT = 600;
+        const GRAVITY = 0.5;
+        const JUMP_STRENGTH = -9;
+        const PIPE_SPEED = 2;
+        const PIPE_WIDTH = 60;
+        const PIPE_GAP = 180;
+        const PIPE_SPAWN_RATE = 150; // frames
+        
+        // Responsive Canvas Setup
+        function resizeCanvas() {
+            // Set internal drawing resolution
+            canvas.width = CANVAS_WIDTH;
+            canvas.height = CANVAS_HEIGHT;
+            
+            // Set display size via CSS (handled by Tailwind/container)
+            // Ensure aspect ratio is maintained for game rendering
+        }
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+
+
+        // --- Game Elements ---
+
+        // The "Leader" character (Modi)
+        const leader = {
+            x: 50,
+            y: CANVAS_HEIGHT / 2,
+            radius: 20,
+            velocity: 0,
+            color: '#FF9800', // Saffron color
+            // A simple graphic for a bit of humor/style
+            draw: function() {
+                // Draw the main body
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Draw a simple face/glasses for humor (use a different color)
+                ctx.fillStyle = '#000000';
+                // Draw a simple nose
+                ctx.fillRect(this.x - 3, this.y - 5, 6, 10);
+                // Draw simplified glasses frames
+                ctx.strokeStyle = '#000000';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(this.x - 8, this.y - 10, 5, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.arc(this.x + 8, this.y - 10, 5, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(this.x - 5, this.y - 10);
+                ctx.lineTo(this.x + 5, this.y - 10);
+                ctx.stroke();
+            },
+            update: function() {
+                this.velocity += GRAVITY;
+                this.y += this.velocity;
+            },
+            flap: function() {
+                this.velocity = JUMP_STRENGTH;
+            }
+        };
+
+        // Pipe object constructor (The "Policy Pillars")
+        function Pipe(height) {
+            this.x = CANVAS_WIDTH;
+            this.width = PIPE_WIDTH;
+            this.height = height;
+            this.passed = false;
+            this.topY = 0;
+            this.bottomY = this.height + PIPE_GAP;
+
+            this.draw = function() {
+                // Top Pipe (The ceiling of policy)
+                ctx.fillStyle = '#1B5E20'; // Dark Green
+                ctx.fillRect(this.x, this.topY, this.width, this.height);
+                
+                // Add a decorative/funny border to the top pipe
+                ctx.fillStyle = '#FFC107'; // Yellow/Gold
+                ctx.fillRect(this.x, this.height - 10, this.width, 10);
+
+                // Bottom Pipe (The foundation of policy)
+                ctx.fillStyle = '#1B5E20';
+                ctx.fillRect(this.x, this.bottomY, this.width, CANVAS_HEIGHT - this.bottomY);
+
+                // Add a decorative/funny border to the bottom pipe
+                ctx.fillStyle = '#FFC107';
+                ctx.fillRect(this.x, this.bottomY, this.width, 10);
+            };
+
+            this.update = function() {
+                this.x -= PIPE_SPEED;
+            };
+
+            // Collision check with the leader
+            this.collides = function(player) {
+                if (player.x + player.radius > this.x && player.x - player.radius < this.x + this.width) {
+                    // Check collision with the top pipe
+                    if (player.y - player.radius < this.height) {
+                        return true;
+                    }
+                    // Check collision with the bottom pipe
+                    if (player.y + player.radius > this.bottomY) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+        }
+
+        let pipes = [];
+        let frameCount = 0;
+
+        // --- Game Functions ---
+
+        function drawBackground() {
+            // Draw a simple ground
+            ctx.fillStyle = '#4CAF50'; // Ground color
+            ctx.fillRect(0, CANVAS_HEIGHT - 50, CANVAS_WIDTH, 50);
+
+            // Draw ground details
+            ctx.fillStyle = '#388E3C';
+            ctx.fillRect(0, CANVAS_HEIGHT - 50, CANVAS_WIDTH, 10);
+        }
+
+        function spawnPipe() {
+            // Random height for the top pipe, ensuring a minimum distance from top/bottom
+            const minHeight = 50;
+            const maxHeight = CANVAS_HEIGHT - PIPE_GAP - 50;
+            const randomHeight = Math.floor(Math.random() * (maxHeight - minHeight + 1)) + minHeight;
+
+            pipes.push(new Pipe(randomHeight));
+        }
+
+        function checkScore() {
+            pipes.forEach(pipe => {
+                // If the center of the leader passes the pipe and it hasn't been scored yet
+                if (pipe.x + pipe.width < leader.x - leader.radius && !pipe.passed) {
+                    score++;
+                    pipe.passed = true;
+                    scoreDisplay.textContent = score;
+                }
+            });
+        }
+
+        function checkCollision() {
+            // 1. Wall/Ground collision
+            if (leader.y + leader.radius > CANVAS_HEIGHT - 50 || leader.y - leader.radius < 0) {
+                gameOver();
+                return;
+            }
+
+            // 2. Pipe collision
+            for (let i = 0; i < pipes.length; i++) {
+                if (pipes[i].collides(leader)) {
+                    gameOver();
+                    return;
+                }
+            }
+        }
+
+        function updateGame() {
+            if (isGameOver || !isGameRunning) return;
+
+            frameCount++;
+
+            // Leader update
+            leader.update();
+
+            // Pipe spawn
+            if (frameCount % PIPE_SPAWN_RATE === 0) {
+                spawnPipe();
+            }
+
+            // Pipes update
+            for (let i = pipes.length - 1; i >= 0; i--) {
+                pipes[i].update();
+
+                // Remove pipe if off-screen
+                if (pipes[i].x + pipes[i].width < 0) {
+                    pipes.splice(i, 1);
+                }
+            }
+        }
+
+        function drawGame() {
+            // Clear canvas
+            ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+            drawBackground();
+
+            // Draw pipes
+            pipes.forEach(pipe => pipe.draw());
+
+            // Draw leader
+            leader.draw();
+        }
+
+        function gameLoop() {
+            updateGame();
+            drawGame();
+            checkCollision();
+            checkScore();
+
+            if (!isGameOver) {
+                gameLoopId = requestAnimationFrame(gameLoop);
+            }
+        }
+
+        function resetGame() {
+            leader.y = CANVAS_HEIGHT / 2;
+            leader.velocity = 0;
+            pipes = [];
+            score = 0;
+            scoreDisplay.textContent = '0';
+            frameCount = 0;
+            isGameOver = false;
+        }
+
+        function startGame() {
+            if (isGameRunning) return;
+            modalOverlay.style.display = 'none';
+            resetGame();
+            isGameRunning = true;
+            gameLoopId = requestAnimationFrame(gameLoop);
+        }
+
+        function gameOver() {
+            cancelAnimationFrame(gameLoopId);
+            isGameRunning = false;
+            isGameOver = true;
+
+            // Updated Game Over message logic
+            modalTitle.textContent = `Game Over! Score: ${score}`;
+            modalMessage.innerHTML = `Balanuu Cet ky khaychi gosht nahii!!`;
+            
+            startButton.textContent = 'Restart Game';
+            modalOverlay.style.display = 'flex';
+        }
+
+        // --- Event Listeners ---
+
+        // Handle Flap (Click or Tap)
+        function handleFlap(event) {
+            // Prevent default action (like scrolling on touch)
+            event.preventDefault(); 
+            
+            if (!isGameRunning && !isGameOver) {
+                // If the game hasn't started, clicking starts it
+                startGame();
+            } else if (isGameRunning) {
+                leader.flap();
+            }
+        }
+
+        // Attach listeners
+        canvas.addEventListener('click', handleFlap);
+        canvas.addEventListener('touchstart', handleFlap);
+        startButton.addEventListener('click', startGame);
+
+        // Initial draw for the start screen
+        drawGame(); 
+
+    </script>
+</body>
+</html>
+
